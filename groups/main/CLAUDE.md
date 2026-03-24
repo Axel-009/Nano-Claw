@@ -394,7 +394,7 @@ mcporter call ms365-work.upload_file --args "$ARGS"
 
 ## Monatliche Rechnungssammlung (Scheduled Task — 1. jedes Monats)
 
-Automatischer Task: Am 1. jedes Monats die geschäftlichen Emails (ms365-klaus) des Vormonats nach Rechnungen durchsuchen und nach Bestellung/Vorgang gruppiert als Drafts zusammenstellen.
+Automatischer Task: Am 1. jedes Monats die geschäftlichen Emails (ms365-klaus) des Vormonats nach Rechnungen durchsuchen. Alle gefundenen Rechnungs-PDFs werden in EINEM einzigen Email-Draft zusammengefasst.
 
 ### Ablauf
 
@@ -419,40 +419,51 @@ Zusätzlich Emails mit PDF-Anhängen durchsuchen:
 ARGS="{\"query\":\"received>=${START} AND received<${END} AND hasAttachments:true\",\"top\":100}"
 mcporter call ms365-klaus.search_emails --args "$ARGS"
 ```
+Ergebnisse deduplizieren (gleiche Email-IDs nur einmal verarbeiten).
 
-3. **Emails lesen und nach Vorgang gruppieren**
-- Jede gefundene Email mit `read_email` lesen
-- Gruppierung nach: gleicher Absender-Domain + ähnlicher Betreff/Bestellnummer
-- Beispiel: Alle Emails von `@telekom.de` mit "Rechnung" → eine Gruppe
-- Beispiel: Amazon Bestellbestätigung + Versand + Rechnung zur selben Bestellnr → eine Gruppe
-
-4. **Pro Gruppe: Draft mit allen Emails als Anhänge erstellen**
+3. **PDF-Anhänge aus den Rechnungs-Emails extrahieren**
+Für jede gefundene Email:
 ```bash
-# Draft erstellen
-ARGS='{"to":[{"address":"klaus.pommer@pommerconsulting.de"}],"subject":"Rechnungssammlung MONAT JAHR: ABSENDER/VORGANG","body":"Automatisch gesammelte Rechnungs-Emails für MONAT JAHR.\n\nAnzahl Emails: N\nAbsender: ...\nZeitraum: ...","confirm":true}'
+# Anhänge auflisten
+ARGS='{"message_id":"EMAIL_ID"}'
+mcporter call ms365-klaus.list_attachments --args "$ARGS"
+# → Nur PDF-Anhänge (contentType enthält "pdf") weiterverarbeiten
+
+# PDF herunterladen (gibt base64 zurück)
+ARGS='{"message_id":"EMAIL_ID","attachment_id":"ATTACHMENT_ID"}'
+mcporter call ms365-klaus.download_attachment --args "$ARGS"
+```
+- Dateinamen normalisieren: `Absender_Betreff_DATUM.pdf`
+- Nur echte Rechnungs-PDFs sammeln, keine Logos/Signaturen/Bilder
+
+4. **EINEN Draft mit ALLEN PDFs erstellen**
+```bash
+# Erst alle PDFs sammeln, dann einen einzigen Draft erstellen
+ARGS='{"to":[{"address":"klaus.pommer@pommerconsulting.de"}],"subject":"Rechnungssammlung MONAT JAHR","body":"Automatisch gesammelte Rechnungen für MONAT JAHR.\n\nN Rechnungen gefunden:\n- Absender1: Rechnung vom DATUM\n- Absender2: ...","confirm":true}'
 mcporter call ms365-klaus.create_draft --args "$ARGS"
 # → message_id merken!
 
-# Pro Email aus der Gruppe: als Item-Anhang hinzufügen
-ARGS='{"message_id":"DRAFT_MESSAGE_ID","item_type":"message","item_id":"ORIGINAL_EMAIL_ID","name":"Rechnung von ABSENDER DATUM.eml","confirm":true}'
-mcporter call ms365-klaus.attach_item --args "$ARGS"
+# Pro PDF: als Datei-Anhang hinzufügen (base64 aus download_attachment)
+ARGS='{"message_id":"DRAFT_ID","content_bytes":"BASE64_PDF","name":"Absender_Rechnung_DATUM.pdf","content_type":"application/pdf","confirm":true}'
+mcporter call ms365-klaus.add_attachment --args "$ARGS"
 ```
 
 5. **Zusammenfassung an Klaus senden**
-- Kurze WhatsApp-Nachricht mit Übersicht: Wie viele Rechnungen gefunden, wie viele Drafts erstellt
-- Drafts bleiben in Entwürfe — Klaus prüft und sendet/archiviert selbst
+- Kurze WhatsApp-Nachricht mit Übersicht: Wie viele Rechnungen gefunden, von welchen Absendern
+- Der Draft bleibt in Entwürfe — Klaus prüft und sendet/archiviert selbst
 
-### Gruppierungsregeln
-- **Gleiche Bestellnummer** in Subject → zusammen (z.B. Amazon "303-1234567-...")
-- **Gleicher Absender + gleicher Monat** → zusammen (z.B. alle Telekom-Rechnungen)
-- **Einzelne Rechnung ohne Bezug** → eigener Draft
-- **Keine Werbung/Newsletter** — nur echte Rechnungen, Belege, Zahlungsbestätigungen
+### Filterregeln
+- ✅ Echte Rechnungen, Belege, Zahlungsbestätigungen, Abrechnungen
+- ✅ Emails mit PDF-Anhängen die "Rechnung", "Invoice", "Beleg" im Betreff haben
+- ❌ Keine Werbung, Newsletter, Zahlungsavis ohne Rechnungsanhang
+- ❌ Keine eigenen gesendeten Emails (from:klaus.pommer@pommerconsulting.de überspringen)
 
 ### Wichtige Hinweise
+- ⚠️ Nur EIN Draft für den gesamten Monat — NICHT pro Absender gruppieren
 - ⚠️ Nur Drafts erstellen, NICHT senden — Klaus prüft selbst
-- ⚠️ `attach_item` mit `item_type:"message"` bettet die komplette Email inkl. Anhänge ein
-- ⚠️ Duplikate vermeiden: Gleiche Email-ID nicht doppelt anhängen
-- ⚠️ Wenn >50 Rechnungen gefunden → Klaus per WhatsApp fragen ob alles verarbeitet werden soll
+- ⚠️ `add_attachment` max 3 MB pro Datei, max ~35 MB gesamt pro Draft
+- ⚠️ Duplikate vermeiden: Gleiche Rechnung nicht doppelt anhängen
+- ⚠️ Im Body des Drafts eine Übersichtsliste der angehängten Rechnungen aufführen
 
 ## Strikte Regeln
 
