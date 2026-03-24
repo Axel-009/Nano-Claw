@@ -24,14 +24,21 @@ const execFileAsync = promisify(execFile);
 // --- Config ---
 const TENANT_ID = '7cc2556b-c7a7-4e9c-abd8-8e140c9bd3b7';
 const CLIENT_ID = '15113b55-5aa3-4da0-ac34-a59a2b670dab';
-const TOKEN_CACHE_PATH = path.join(os.homedir(), '.ms-mcp', 'token-cache-klaus.json');
+const TOKEN_CACHE_PATH = path.join(
+  os.homedir(),
+  '.ms-mcp',
+  'token-cache-klaus.json',
+);
 const ONEDRIVE_BASE_PATH = '/02. PommerITConsultingGmbH/03. Dokumente/Belege';
 const BELEG_TRIGGERS = /\b(beleg|rechnung|steuer)\b/i;
 
 // --- Token management ---
 let cachedToken: { accessToken: string; expiresAt: number } | null = null;
 
-function readTokenFromCache(): { accessToken: string; expiresOn: number } | null {
+function readTokenFromCache(): {
+  accessToken: string;
+  expiresOn: number;
+} | null {
   try {
     const cache = JSON.parse(fs.readFileSync(TOKEN_CACHE_PATH, 'utf-8'));
     const tokens = cache.AccessToken;
@@ -41,7 +48,10 @@ function readTokenFromCache(): { accessToken: string; expiresOn: number } | null
       if (entry.secret && entry.expires_on) {
         const target = entry.target || '';
         if (target.includes('Files.ReadWrite')) {
-          return { accessToken: entry.secret, expiresOn: Number(entry.expires_on) };
+          return {
+            accessToken: entry.secret,
+            expiresOn: Number(entry.expires_on),
+          };
         }
       }
     }
@@ -49,7 +59,10 @@ function readTokenFromCache(): { accessToken: string; expiresOn: number } | null
     for (const key of Object.keys(tokens)) {
       const entry = tokens[key];
       if (entry.secret && entry.expires_on) {
-        return { accessToken: entry.secret, expiresOn: Number(entry.expires_on) };
+        return {
+          accessToken: entry.secret,
+          expiresOn: Number(entry.expires_on),
+        };
       }
     }
   } catch {
@@ -81,14 +94,19 @@ async function getAccessToken(): Promise<string> {
   // Try reading from MSAL cache file (ms-mcp keeps it fresh)
   const cached = readTokenFromCache();
   if (cached && Date.now() / 1000 < cached.expiresOn - 120) {
-    cachedToken = { accessToken: cached.accessToken, expiresAt: cached.expiresOn };
+    cachedToken = {
+      accessToken: cached.accessToken,
+      expiresAt: cached.expiresOn,
+    };
     return cached.accessToken;
   }
 
   // Refresh via OAuth2 token endpoint
   const refreshToken = readRefreshToken();
   if (!refreshToken) {
-    throw new Error('No refresh token available — run pnpm auth login in ms-mcp');
+    throw new Error(
+      'No refresh token available — run pnpm auth login in ms-mcp',
+    );
   }
 
   const res = await fetch(
@@ -110,7 +128,10 @@ async function getAccessToken(): Promise<string> {
     throw new Error(`Token refresh failed: ${err.substring(0, 200)}`);
   }
 
-  const data = (await res.json()) as { access_token: string; expires_in: number };
+  const data = (await res.json()) as {
+    access_token: string;
+    expires_in: number;
+  };
   cachedToken = {
     accessToken: data.access_token,
     expiresAt: Date.now() / 1000 + data.expires_in,
@@ -138,9 +159,13 @@ async function imageToPdf(imageBuffer: Buffer, ext: string): Promise<Buffer> {
 
   try {
     fs.writeFileSync(imgPath, imageBuffer);
-    await execFileAsync('python3', ['-c', IMG_TO_PDF_SCRIPT, imgPath, pdfPath], {
-      timeout: 15_000,
-    });
+    await execFileAsync(
+      'python3',
+      ['-c', IMG_TO_PDF_SCRIPT, imgPath, pdfPath],
+      {
+        timeout: 15_000,
+      },
+    );
     return fs.readFileSync(pdfPath);
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
@@ -148,7 +173,10 @@ async function imageToPdf(imageBuffer: Buffer, ext: string): Promise<Buffer> {
 }
 
 // --- OneDrive upload ---
-async function uploadToOneDrive(pdfBuffer: Buffer, fileName: string): Promise<string> {
+async function uploadToOneDrive(
+  pdfBuffer: Buffer,
+  fileName: string,
+): Promise<string> {
   const token = await getAccessToken();
   const now = new Date();
   const folderName = `${now.getFullYear()}_${String(now.getMonth() + 1).padStart(2, '0')}`;
@@ -168,11 +196,112 @@ async function uploadToOneDrive(pdfBuffer: Buffer, fileName: string): Promise<st
 
   if (!res.ok) {
     const err = await res.text();
-    throw new Error(`OneDrive upload failed (${res.status}): ${err.substring(0, 200)}`);
+    throw new Error(
+      `OneDrive upload failed (${res.status}): ${err.substring(0, 200)}`,
+    );
   }
 
   const data = (await res.json()) as { webUrl?: string };
   return data.webUrl || `OneDrive/Belege/${folderName}/${fileName}`;
+}
+
+// --- Email draft collection ---
+const DRAFT_SUBJECT_PREFIX = 'Belegsammlung';
+const DRAFT_RECIPIENT = 'klaus.pommer@pommerconsulting.de';
+
+const MONTH_NAMES = [
+  'Januar',
+  'Februar',
+  'März',
+  'April',
+  'Mai',
+  'Juni',
+  'Juli',
+  'August',
+  'September',
+  'Oktober',
+  'November',
+  'Dezember',
+];
+
+/** Find existing monthly Beleg draft or create a new one. Returns the draft message ID. */
+async function getOrCreateMonthlyDraft(now: Date): Promise<string> {
+  const token = await getAccessToken();
+  const h = {
+    Authorization: `Bearer ${token}`,
+    'Content-Type': 'application/json',
+  };
+  const monthName = MONTH_NAMES[now.getMonth()];
+  const year = now.getFullYear();
+  const draftSubject = `${DRAFT_SUBJECT_PREFIX} ${monthName} ${year}`;
+
+  // Search for existing draft in Drafts folder
+  const filter = encodeURIComponent(`subject eq '${draftSubject}' and isDraft eq true`);
+  const searchRes = await fetch(
+    `https://graph.microsoft.com/v1.0/me/mailFolders/Drafts/messages?$filter=${filter}&$select=id,subject&$top=1`,
+    { headers: h },
+  );
+
+  if (searchRes.ok) {
+    const searchData = (await searchRes.json()) as { value?: Array<{ id: string }> };
+    if (searchData.value && searchData.value.length > 0) {
+      logger.info({ draftId: searchData.value[0].id.substring(0, 30) }, 'Found existing Beleg draft');
+      return searchData.value[0].id;
+    }
+  }
+
+  // Create new draft
+  const createRes = await fetch('https://graph.microsoft.com/v1.0/me/messages', {
+    method: 'POST',
+    headers: h,
+    body: JSON.stringify({
+      subject: draftSubject,
+      body: {
+        contentType: 'Text',
+        content: `Gesammelte Belege für ${monthName} ${year}.\n\nDiese Email wird automatisch mit neuen Belegen ergänzt, sobald du ein Foto mit Caption "Beleg" per WhatsApp schickst.`,
+      },
+      toRecipients: [{ emailAddress: { address: DRAFT_RECIPIENT } }],
+    }),
+  });
+
+  if (!createRes.ok) {
+    const err = await createRes.text();
+    throw new Error(`Draft creation failed: ${err.substring(0, 200)}`);
+  }
+
+  const draft = (await createRes.json()) as { id: string };
+  logger.info({ draftId: draft.id.substring(0, 30) }, 'Created new Beleg draft');
+  return draft.id;
+}
+
+/** Attach a PDF to the monthly draft. */
+async function attachToDraft(
+  draftId: string,
+  pdfBuffer: Buffer,
+  fileName: string,
+): Promise<void> {
+  const token = await getAccessToken();
+  const res = await fetch(
+    `https://graph.microsoft.com/v1.0/me/messages/${encodeURIComponent(draftId)}/attachments`,
+    {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${token}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        '@odata.type': '#microsoft.graph.fileAttachment',
+        name: fileName,
+        contentBytes: pdfBuffer.toString('base64'),
+        contentType: 'application/pdf',
+      }),
+    },
+  );
+
+  if (!res.ok) {
+    const err = await res.text();
+    throw new Error(`Draft attachment failed: ${err.substring(0, 200)}`);
+  }
 }
 
 // --- Public API ---
@@ -193,7 +322,11 @@ export function isBelegImage(msg: WAMessage): boolean {
 export async function handleBelegImage(msg: WAMessage): Promise<string> {
   const caption = msg.message?.imageMessage?.caption || 'Beleg';
   const mimetype = msg.message?.imageMessage?.mimetype || 'image/jpeg';
-  const ext = mimetype.includes('png') ? 'png' : mimetype.includes('webp') ? 'webp' : 'jpg';
+  const ext = mimetype.includes('png')
+    ? 'png'
+    : mimetype.includes('webp')
+      ? 'webp'
+      : 'jpg';
 
   logger.info({ caption, mimetype }, 'Processing Beleg image');
 
@@ -223,10 +356,19 @@ export async function handleBelegImage(msg: WAMessage): Promise<string> {
   const fileName = `${safeCaption}_${ts}.pdf`;
 
   // 4. Upload to OneDrive
-  const location = await uploadToOneDrive(pdfBuffer, fileName);
+  await uploadToOneDrive(pdfBuffer, fileName);
   const folderName = `${now.getFullYear()}_${String(now.getMonth() + 1).padStart(2, '0')}`;
-
   logger.info({ fileName, folderName }, 'Beleg uploaded to OneDrive');
 
-  return `Beleg gespeichert: ${fileName} → Belege/${folderName}/`;
+  // 5. Attach to monthly email draft
+  try {
+    const draftId = await getOrCreateMonthlyDraft(now);
+    await attachToDraft(draftId, pdfBuffer, fileName);
+    logger.info({ fileName, draftId: draftId.substring(0, 30) }, 'Beleg attached to draft');
+  } catch (err) {
+    // Draft failure is non-fatal — OneDrive upload already succeeded
+    logger.error({ err, fileName }, 'Failed to attach Beleg to draft (OneDrive OK)');
+  }
+
+  return `Beleg gespeichert: ${fileName} → Belege/${folderName}/ + Email-Draft`;
 }
