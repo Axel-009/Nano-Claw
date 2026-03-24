@@ -2,6 +2,8 @@ import { exec } from 'child_process';
 import fs from 'fs';
 import path from 'path';
 
+import { handleBelegImage, isBelegImage } from '../beleg-handler.js';
+
 import makeWASocket, {
   Browsers,
   DisconnectReason,
@@ -202,6 +204,22 @@ export class WhatsAppChannel implements Channel {
         // Only deliver full message for registered groups
         const groups = this.opts.registeredGroups();
         if (groups[chatJid]) {
+          // Intercept Beleg images → convert to PDF and upload to OneDrive
+          if (isBelegImage(msg)) {
+            try {
+              const result = await handleBelegImage(msg);
+              await this.sendMessage(chatJid, result);
+              logger.info({ chatJid }, 'Beleg image processed');
+            } catch (err) {
+              logger.error({ err, chatJid }, 'Beleg processing failed');
+              await this.sendMessage(
+                chatJid,
+                `Beleg konnte nicht gespeichert werden: ${err instanceof Error ? err.message : String(err)}`,
+              );
+            }
+            continue;
+          }
+
           const normalized = msg.message!;
           let content =
             normalized.conversation ||
