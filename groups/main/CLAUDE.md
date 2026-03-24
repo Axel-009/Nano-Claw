@@ -465,6 +465,20 @@ mcporter call ms365-klaus.add_attachment --args "$ARGS"
 - ⚠️ Duplikate vermeiden: Gleiche Rechnung nicht doppelt anhängen
 - ⚠️ Im Body des Drafts eine Übersichtsliste der angehängten Rechnungen aufführen
 
+## Beleg-Fotos per WhatsApp (automatisch — kein SuKI-Eingriff nötig)
+
+Wenn Klaus ein Foto mit Caption "Beleg", "Rechnung" oder "Steuer" schickt, verarbeitet Nanoclaw es AUTOMATISCH im Orchestrator (NICHT im Container). Du musst NICHTS tun — das passiert ohne dich.
+
+Was automatisch passiert:
+1. Foto wird als PDF konvertiert (PyMuPDF)
+2. PDF wird auf OneDrive hochgeladen → `Belege/YYYY_MM/Caption_Datum.pdf`
+3. PDF wird an den monatlichen Email-Draft "Belegsammlung MONAT JAHR" angehängt
+4. Klaus bekommt eine WhatsApp-Bestätigung
+
+Falls Klaus fragt "wo ist mein Beleg?" oder "hat der Beleg geklappt?":
+→ Prüfe OneDrive: `mcporter call ms365-work.list_files --args '{"path":"/02. PommerITConsultingGmbH/03. Dokumente/Belege/YYYY_MM","top":20}'`
+→ Oder prüfe den Draft: `mcporter call ms365-klaus.search_emails --args '{"query":"subject:Belegsammlung","top":1}'`
+
 ## Strikte Regeln
 
 1. IMMER Deutsch. NIEMALS Englisch.
