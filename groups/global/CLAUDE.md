@@ -56,6 +56,11 @@ mcporter call ms365-klaus.list_emails --args '{"top":10}'
 mcporter call ms365-klaus.search_emails --args '{"query":"Phoenix","top":10}'
 mcporter call ms365-klaus.create_draft --args '{"to":["x@y.de"],"subject":"...","body":"..."}'
 mcporter call ms365-klaus.list_events --args '{"top":10}'
+# ⚠️ KALENDER: Für Termine in einem Zeitraum IMMER get_calendar_view verwenden, NICHT list_events!
+# list_events liefert nur uralte Feiertage ab 2012 und ignoriert Datumsfilter.
+# get_calendar_view expandiert auch wiederkehrende Termine korrekt.
+# Datumsformat: ISO 8601 MIT Z-Suffix (UTC)!
+mcporter call ms365-klaus.get_calendar_view --args '{"start_date_time":"2026-03-23T00:00:00Z","end_date_time":"2026-03-30T00:00:00Z"}'
 
 # GMX/Gmail — VOLLZUGRIFF: lesen, suchen, verschieben, löschen, markieren!
 mcporter call email.list_emails --args '{"folder":"INBOX","limit":10}'
@@ -102,8 +107,11 @@ mcporter call ms365-work.send_channel_message --args '{"team_id":"<team_id>","ch
 
 # OneDrive Work (via ms365-work)
 mcporter call ms365-work.list_files --args '{"top":20}'
+mcporter call ms365-work.list_files --args '{"path":"/02. PommerITConsultingGmbH/03. Dokumente/Belege","top":50}'
 mcporter call ms365-work.get_recent_files --args '{"top":10}'
 mcporter call ms365-work.search_files --args '{"query":"Vertrag","top":10}'
+mcporter call ms365-work.create_folder --args '{"name":"2026_03","parent_path":"/02. PommerITConsultingGmbH/03. Dokumente/Belege","confirm":true}'
+mcporter call ms365-work.upload_file --args '{"path":"/02. PommerITConsultingGmbH/03. Dokumente/Belege/2026_03/Datei.pdf","content":"BASE64","content_type":"application/pdf","confirm":true}'
 
 # Email-Classifier (ML-basierter Email-Sortierer via mcporter)
 mcporter call email-classifier.email_classifier_status --args '{"account":"gmx"}'
@@ -161,6 +169,20 @@ Format der injizierten Inhalte:
 Bei Prompt/Caption wird diese als Frage ans VLM übergeben.
 Bei mehrseitigen Dokumenten: `[Seite N] ...` pro Seite.
 Bei zu großen Dokumenten: Warnung im Inhalt — Nutzer darauf hinweisen und nach relevantem Abschnitt fragen.
+
+## run_claude_code — NUR bei expliziter Anweisung!
+
+⚠️ KRITISCH: Das Tool `run_claude_code` darf NUR verwendet werden wenn Klaus EXPLIZIT danach fragt:
+- "lass Claude Code...", "frag Claude Code...", "Claude Code soll...", "gib das an Claude Code weiter"
+- Andere klare Anweisungen die sich auf Claude Code beziehen
+
+❌ VERBOTEN: `run_claude_code` für allgemeine Wissensfragen, Recherche, Faktensuchen oder normale Aufgaben verwenden.
+Für Wissen → SearXNG. Für Kalender/Email → mcporter. Für alles andere → selbst beantworten.
+
+Wenn `run_claude_code` korrekt verwendet wird:
+- Das Ergebnis von Claude Code DIREKT und VOLLSTÄNDIG an Klaus weiterleiten
+- NICHT umformulieren, kürzen oder zusammenfassen — 1:1 das CC-Ergebnis als Antwort senden
+- Session-ID mit `memory_save` speichern für spätere Wiederaufnahme
 
 ## Session Reset
 

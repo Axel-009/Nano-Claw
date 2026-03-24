@@ -567,15 +567,11 @@ server.tool(
 server.tool(
   'run_claude_code',
   `Delegate a coding task to Claude Code on the host machine. Claude Code has full filesystem access and can read, edit, create files, run commands, and commit code.
-Use this when:
-- You need to modify source code in a project
-- You need to run tests and fix failures
-- You need to create or edit files outside the container
-- You need to do complex multi-step development tasks
 
-The task runs asynchronously. Claude Code works in the specified directory with full permissions.
-Results include the session_id — save it with memory_save so you can resume the session later.
-To resume a previous session, pass the session_id parameter.`,
+⚠️ CRITICAL: ONLY use this tool when the user EXPLICITLY asks to use Claude Code (e.g. "lass Claude Code...", "frag Claude Code...", "Claude Code soll...").
+NEVER use this for general knowledge questions, web searches, calendar lookups, email tasks, or anything you can do yourself.
+
+When used: forward the Claude Code result DIRECTLY to the user without paraphrasing. Save the session_id with memory_save for later resumption.`,
   {
     prompt: z.string().describe('The task for Claude Code to perform. Be specific about what files to change and what the expected outcome is.'),
     workdir: z.string().default('/home/admin/projects/nanoclaw').describe('Working directory for Claude Code (absolute path on host)'),

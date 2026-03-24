@@ -31,6 +31,21 @@ import {
 } from './mem0-memory.js';
 import { RegisteredGroup } from './types.js';
 
+// Track last Claude Code result per group so the null-result fallback can forward it
+const lastCCResults = new Map<string, { result: string; ts: number }>();
+const CC_RESULT_MAX_AGE_MS = 5 * 60 * 1000; // 5 minutes
+
+/** Get the last Claude Code result for a group (if recent enough). */
+export function getLastCCResult(groupFolder: string): string | null {
+  const entry = lastCCResults.get(groupFolder);
+  if (!entry) return null;
+  if (Date.now() - entry.ts > CC_RESULT_MAX_AGE_MS) {
+    lastCCResults.delete(groupFolder);
+    return null;
+  }
+  return entry.result;
+}
+
 export interface IpcDeps {
   sendMessage: (jid: string, text: string) => Promise<void>;
   sendReaction?: (
@@ -580,6 +595,10 @@ export async function processTaskIpc(
             resumed: !!resumeSessionId,
           };
           fs.writeFileSync(responseFile, JSON.stringify(response));
+          // Cache result so the null-result fallback can forward it
+          if (resultText) {
+            lastCCResults.set(sourceGroup, { result: resultText, ts: Date.now() });
+          }
           logger.info(
             { sourceGroup, sessionId, chars: resultText.length },
             'Claude Code task completed',

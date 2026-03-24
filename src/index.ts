@@ -44,7 +44,7 @@ import {
 } from './db.js';
 import { GroupQueue } from './group-queue.js';
 import { resolveGroupFolderPath } from './group-folder.js';
-import { startIpcWatcher } from './ipc.js';
+import { startIpcWatcher, getLastCCResult } from './ipc.js';
 import { findChannel, formatMessages, formatOutbound } from './router.js';
 import { startSchedulerLoop } from './task-scheduler.js';
 import { Channel, NewMessage, RegisteredGroup } from './types.js';
@@ -282,6 +282,7 @@ async function processGroupMessages(chatJid: string): Promise<boolean> {
   let outputSentToUser = false;
   let firstOutputSeen = false;
   let memoryCaptured = false;
+  let outputAfterPipe = false;
 
   const output = await runAgent(
     group,
@@ -309,6 +310,10 @@ async function processGroupMessages(chatJid: string): Promise<boolean> {
         if (text) {
           await channel.sendMessage(chatJid, text);
           outputSentToUser = true;
+          // Track whether output was produced after messages were piped
+          if (cursorBeforePipe[chatJid]) {
+            outputAfterPipe = true;
+          }
         }
         // Only reset idle timer on actual results, not session-update markers (result: null)
         resetIdleTimer();
@@ -316,17 +321,45 @@ async function processGroupMessages(chatJid: string): Promise<boolean> {
 
       if (result.status === 'success') {
         // Detect silent success: LLM responded but result was null (e.g. Qwen3.5 thinking-mode).
-        // Send a fallback message so the user isn't left waiting.
-        if (!outputSentToUser && !firstOutputSeen) {
+        // If a Claude Code result is available, forward it instead of the generic fallback.
+        const isNullResult = !result.result;
+        const isPipedNullResult =
+          isNullResult &&
+          outputSentToUser &&
+          cursorBeforePipe[chatJid] &&
+          !outputAfterPipe;
+
+        if (isNullResult && (!outputSentToUser && !firstOutputSeen)) {
+          // Initial batch got null result
+          const ccResult = getLastCCResult(group.folder);
+          if (ccResult) {
+            logger.warn(
+              { group: group.name, ccChars: ccResult.length },
+              'Agent null result — forwarding cached Claude Code result',
+            );
+            await channel.sendMessage(chatJid, ccResult);
+          } else {
+            logger.warn(
+              { group: group.name },
+              'Agent completed with no output (null result) — sending fallback',
+            );
+            await channel.sendMessage(
+              chatJid,
+              'Ich habe die Aufgabe bearbeitet, aber die Antwort ging verloren. Bitte frag nochmal nach.',
+            );
+          }
+          outputSentToUser = true;
+        } else if (isPipedNullResult) {
+          // Piped follow-up message got null result while container is still running
           logger.warn(
             { group: group.name },
-            'Agent completed with no output (null result) — sending fallback',
+            'Piped message got null result — sending fallback',
           );
           await channel.sendMessage(
             chatJid,
             'Ich habe die Aufgabe bearbeitet, aber die Antwort ging verloren. Bitte frag nochmal nach.',
           );
-          outputSentToUser = true;
+          outputAfterPipe = true; // prevent double-firing
         }
 
         statusTracker.markAllDone(chatJid);
@@ -398,7 +431,17 @@ async function processGroupMessages(chatJid: string): Promise<boolean> {
     return false;
   }
 
-  // Success — clear pipe tracking (markAllDone already fired in streaming callback)
+  // Success — but if messages were piped and got no response, roll back so they're retried
+  if (cursorBeforePipe[chatJid] && !outputAfterPipe) {
+    lastAgentTimestamp[chatJid] = cursorBeforePipe[chatJid];
+    delete cursorBeforePipe[chatJid];
+    saveState();
+    logger.warn(
+      { group: group.name },
+      'Agent success but piped messages got no response — rolled back for retry',
+    );
+    return false;
+  }
   delete cursorBeforePipe[chatJid];
   saveState();
   return true;

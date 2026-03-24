@@ -56,6 +56,11 @@ mcporter call ms365-klaus.list_emails --args '{"top":10}'
 mcporter call ms365-klaus.search_emails --args '{"query":"Phoenix","top":10}'
 mcporter call ms365-klaus.create_draft --args '{"to":["x@y.de"],"subject":"...","body":"..."}'
 mcporter call ms365-klaus.list_events --args '{"top":10}'
+# ⚠️ KALENDER: Für Termine in einem Zeitraum IMMER get_calendar_view verwenden, NICHT list_events!
+# list_events liefert nur uralte Feiertage ab 2012 und ignoriert Datumsfilter.
+# get_calendar_view expandiert auch wiederkehrende Termine korrekt.
+# Datumsformat: ISO 8601 MIT Z-Suffix (UTC)!
+mcporter call ms365-klaus.get_calendar_view --args '{"start_date_time":"2026-03-23T00:00:00Z","end_date_time":"2026-03-30T00:00:00Z"}'
 
 # MS365 Email-Anhänge — PDF, DOCX etc. aus Emails lesen!
 # ⚠️ KRITISCH: IMMER list_attachments ZUERST aufrufen um die attachment_id zu bekommen!
@@ -122,8 +127,11 @@ mcporter call ms365-work.send_channel_message --args '{"team_id":"<team_id>","ch
 
 # OneDrive Work (via ms365-work)
 mcporter call ms365-work.list_files --args '{"top":20}'
+mcporter call ms365-work.list_files --args '{"path":"/02. PommerITConsultingGmbH/03. Dokumente/Belege","top":50}'
 mcporter call ms365-work.get_recent_files --args '{"top":10}'
 mcporter call ms365-work.search_files --args '{"query":"Vertrag","top":10}'
+mcporter call ms365-work.create_folder --args '{"name":"2026_03","parent_path":"/02. PommerITConsultingGmbH/03. Dokumente/Belege"}'
+mcporter call ms365-work.upload_file --args '{"path":"/02. PommerITConsultingGmbH/03. Dokumente/Belege/2026_03/Dateiname.pdf","content":"BASE64_CONTENT","content_type":"application/pdf","confirm":true}'
 
 # Email-Classifier (ML-basierter Email-Sortierer via mcporter)
 mcporter call email-classifier.email_classifier_status --args '{"account":"gmx"}'
@@ -182,21 +190,19 @@ Bei Prompt/Caption wird diese als Frage ans VLM übergeben.
 Bei mehrseitigen Dokumenten: `[Seite N] ...` pro Seite.
 Bei zu großen Dokumenten: Warnung im Inhalt — Klaus darauf hinweisen und nach relevantem Abschnitt fragen.
 
-## Claude Code — Aufgaben an Claude delegieren
+## run_claude_code — NUR bei expliziter Anweisung!
 
-Du kannst Entwicklungsaufgaben an Claude Code auf dem Host delegieren. Claude Code hat vollen Dateisystem-Zugriff und kann Code lesen, schreiben, Tests ausführen und committen.
+⚠️ KRITISCH: Das Tool `run_claude_code` darf NUR verwendet werden wenn Klaus EXPLIZIT danach fragt:
+- "lass Claude Code...", "frag Claude Code...", "Claude Code soll...", "gib das an Claude Code weiter"
+- Andere klare Anweisungen die sich auf Claude Code beziehen
 
-`mcp__nanoclaw__run_claude_code` — Aufgabe an Claude Code übergeben:
-- `prompt`: Was Claude tun soll (konkret und spezifisch formulieren)
-- `workdir`: Arbeitsverzeichnis (Standard: `/home/admin/projects/nanoclaw`)
-- `timeout_seconds`: Timeout (Standard: 120, max: 600)
+❌ VERBOTEN: `run_claude_code` für allgemeine Wissensfragen, Recherche, Faktensuchen oder normale Aufgaben verwenden.
+Für Wissen → SearXNG. Für Kalender/Email → mcporter. Für alles andere → selbst beantworten.
 
-Beispiele:
-- "Lies src/config.ts und füge eine neue Konfigurationsvariable FEATURE_X hinzu"
-- "Führe npm test aus und fixe alle fehlschlagenden Tests"
-- "Erstelle eine neue Datei src/utils/helpers.ts mit einer formatDate() Funktion"
-
-Verwende dies wenn du Dateien auf dem Host ändern musst — dein Container hat nur Lesezugriff auf den Quellcode.
+Wenn `run_claude_code` korrekt verwendet wird:
+- Das Ergebnis von Claude Code DIREKT und VOLLSTÄNDIG an Klaus weiterleiten
+- NICHT umformulieren, kürzen oder zusammenfassen — 1:1 das CC-Ergebnis als Antwort senden
+- Session-ID mit `memory_save` speichern für spätere Wiederaufnahme
 
 ## Chat registrieren (register_group)
 
@@ -246,6 +252,101 @@ Wenn du Routen berechnest oder Orte vergleichst:
 2. **Treffpunktsuche**: Berechne Routen von BEIDEN Startorten zum Vorschlag und nenne BEIDE Fahrzeiten. Nur wenn die Fahrzeiten annähernd gleich sind, ist es tatsächlich "die Mitte".
 3. **Ergebnisse verifizieren**: Prüfe ob dein Vorschlag geografisch sinnvoll ist. Nutze compute_route um Fahrzeiten zu vergleichen — verlass dich NICHT auf Schätzungen oder Luftlinie.
 4. **Ausgabeformat bei Routen**: `Ort A → Ort B: X Min (Y km)` — kompakt, immer mit Dauer UND Entfernung.
+
+## Amazon-Rechnungen herunterladen
+
+Wenn Klaus sagt: "Amazon Rechnungen", "Rechnungen von Amazon", "Amazon Belege" o.ä.:
+
+### Ablauf
+
+1. **Browser-State laden oder Login**
+```bash
+# Prüfe ob gespeicherter State existiert
+if [ -f /workspace/group/.amazon-state.json ]; then
+  agent-browser state load /workspace/group/.amazon-state.json
+  agent-browser open "https://www.amazon.de/gp/your-account/order-history"
+  agent-browser wait --url "order-history" --timeout 5000 2>/dev/null
+fi
+# Falls nicht eingeloggt (Redirect auf Login-Seite):
+# Credentials lesen und einloggen
+```
+
+2. **Login (nur wenn nötig)**
+```bash
+# Credentials aus Datei lesen
+EMAIL=$(grep '^email=' /workspace/group/.amazon-creds | cut -d= -f2)
+PASS=$(grep '^password=' /workspace/group/.amazon-creds | cut -d= -f2)
+agent-browser open "https://www.amazon.de/ap/signin"
+agent-browser fill 'input[name="email"]' "$EMAIL"
+agent-browser click 'input#continue'
+agent-browser wait --text "Passwort" --timeout 5000
+agent-browser fill 'input[name="password"]' "$PASS"
+agent-browser click 'input#signInSubmit'
+agent-browser wait --url "amazon.de" --timeout 10000
+# State speichern für nächstes Mal
+agent-browser state save /workspace/group/.amazon-state.json
+```
+
+3. **Bestellungen des aktuellen Monats finden**
+```bash
+# Bestellübersicht öffnen (aktuelles Jahr filtern)
+agent-browser open "https://www.amazon.de/gp/your-account/order-history?orderFilter=year-$(date +%Y)"
+agent-browser wait --network-idle --timeout 10000
+agent-browser snapshot
+```
+- Alle Bestellungen durchgehen die im aktuellen Monat liegen
+- Für jede Bestellung: "Rechnung" oder "Rechnung herunterladen" Link suchen
+- `agent-browser snapshot -i` zeigt interaktive Elemente mit Ref-IDs
+
+4. **Rechnungen downloaden**
+- Für jede Rechnung: Link anklicken, PDF-Seite öffnen
+- `agent-browser pdf /workspace/group/amazon_invoice_BESTELLNR.pdf` zum Speichern als PDF
+- ODER: Invoice-URL extrahieren und per `wget` downloaden:
+```bash
+wget -O /workspace/group/amazon_invoice_BESTELLNR.pdf "INVOICE_URL"
+```
+
+5. **Per Email senden (ms365-klaus) — hier ist direktes Senden erlaubt!**
+```bash
+# Draft erstellen
+ARGS='{"to":[{"address":"klaus.pommer@pommerconsulting.de"}],"subject":"Amazon Rechnungen MONAT JAHR","body":"Anbei die Amazon-Rechnungen für MONAT JAHR.","confirm":true}'
+mcporter call ms365-klaus.create_draft --args "$ARGS"
+# → message_id merken!
+
+# Pro Rechnung: base64-encode und anhängen
+B64=$(base64 -w0 /workspace/group/amazon_invoice_BESTELLNR.pdf)
+ARGS="{\"message_id\":\"MESSAGE_ID\",\"content_bytes\":\"$B64\",\"name\":\"amazon_invoice_BESTELLNR.pdf\",\"content_type\":\"application/pdf\",\"confirm\":true}"
+mcporter call ms365-klaus.add_attachment --args "$ARGS"
+
+# Nach allen Anhängen: Draft senden
+ARGS='{"message_id":"MESSAGE_ID","confirm":true}'
+mcporter call ms365-klaus.send_draft --args "$ARGS"
+```
+
+6. **Auf OneDrive hochladen (ms365-work)**
+```bash
+# Ordner anlegen falls nicht vorhanden (YYYY_MM Format)
+FOLDER_NAME="$(date +%Y)_$(date +%m)"
+ARGS="{\"name\":\"$FOLDER_NAME\",\"parent_path\":\"/02. PommerITConsultingGmbH/03. Dokumente/Belege\",\"confirm\":true}"
+mcporter call ms365-work.create_folder --args "$ARGS"
+# Fehler 409 (exists) ist OK — ignorieren
+
+# Pro Rechnung: base64-encode und hochladen
+B64=$(base64 -w0 /workspace/group/amazon_invoice_BESTELLNR.pdf)
+ARGS="{\"path\":\"/02. PommerITConsultingGmbH/03. Dokumente/Belege/$FOLDER_NAME/amazon_invoice_BESTELLNR.pdf\",\"content\":\"$B64\",\"content_type\":\"application/pdf\",\"confirm\":true}"
+mcporter call ms365-work.upload_file --args "$ARGS"
+```
+
+7. **Aufräumen** — Temporäre PDF-Dateien im Container löschen
+
+### Wichtige Hinweise
+- ⚠️ Dateinamen: `Amazon_Rechnung_BESTELLNUMMER_DATUM.pdf` (lesbar, eindeutig)
+- ⚠️ Wenn Amazon CAPTCHAs zeigt → Klaus per `send_message` informieren und abbrechen
+- ⚠️ Wenn Login fehlschlägt → Klaus informieren, NICHT Passwort wiederholt eingeben
+- ⚠️ `add_attachment` max 3 MB pro Datei — Amazon-Rechnungen sind typischerweise <200 KB
+- ⚠️ `upload_file` max 4 MB — bei größeren Dateien `upload_large_file` verwenden
+- ⚠️ Nach erfolgreichem Login IMMER `agent-browser state save` ausführen!
+- ⚠️ Für diesen Workflow ist direktes Senden der Email ERLAUBT (Klaus hat es explizit autorisiert)
 
 ## Strikte Regeln
 
