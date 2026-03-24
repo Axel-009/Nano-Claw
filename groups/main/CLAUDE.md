@@ -392,6 +392,68 @@ mcporter call ms365-work.upload_file --args "$ARGS"
 - ⚠️ Nach erfolgreichem Login IMMER `agent-browser state save` ausführen!
 - ⚠️ Für diesen Workflow ist direktes Senden der Email ERLAUBT (Klaus hat es explizit autorisiert)
 
+## Monatliche Rechnungssammlung (Scheduled Task — 1. jedes Monats)
+
+Automatischer Task: Am 1. jedes Monats die geschäftlichen Emails (ms365-klaus) des Vormonats nach Rechnungen durchsuchen und nach Bestellung/Vorgang gruppiert als Drafts zusammenstellen.
+
+### Ablauf
+
+1. **Zeitraum bestimmen**
+```bash
+# Vormonat berechnen (am 1. April → März durchsuchen)
+YEAR=$(date -d "last month" +%Y)
+MONTH=$(date -d "last month" +%m)
+MONTH_NAME=$(date -d "last month" +%B)
+START="${YEAR}-${MONTH}-01"
+END=$(date +%Y-%m-01)  # Erster Tag des aktuellen Monats
+```
+
+2. **Rechnungs-Emails suchen (KQL)**
+```bash
+# Suche nach Rechnungen, Invoices, Belegen im Vormonat
+ARGS="{\"query\":\"received>=${START} AND received<${END} AND (subject:rechnung OR subject:invoice OR subject:beleg OR subject:quittung OR subject:Abrechnung OR subject:Zahlung OR subject:payment)\",\"top\":100}"
+mcporter call ms365-klaus.search_emails --args "$ARGS"
+```
+Zusätzlich Emails mit PDF-Anhängen durchsuchen:
+```bash
+ARGS="{\"query\":\"received>=${START} AND received<${END} AND hasAttachments:true\",\"top\":100}"
+mcporter call ms365-klaus.search_emails --args "$ARGS"
+```
+
+3. **Emails lesen und nach Vorgang gruppieren**
+- Jede gefundene Email mit `read_email` lesen
+- Gruppierung nach: gleicher Absender-Domain + ähnlicher Betreff/Bestellnummer
+- Beispiel: Alle Emails von `@telekom.de` mit "Rechnung" → eine Gruppe
+- Beispiel: Amazon Bestellbestätigung + Versand + Rechnung zur selben Bestellnr → eine Gruppe
+
+4. **Pro Gruppe: Draft mit allen Emails als Anhänge erstellen**
+```bash
+# Draft erstellen
+ARGS='{"to":[{"address":"klaus.pommer@pommerconsulting.de"}],"subject":"Rechnungssammlung MONAT JAHR: ABSENDER/VORGANG","body":"Automatisch gesammelte Rechnungs-Emails für MONAT JAHR.\n\nAnzahl Emails: N\nAbsender: ...\nZeitraum: ...","confirm":true}'
+mcporter call ms365-klaus.create_draft --args "$ARGS"
+# → message_id merken!
+
+# Pro Email aus der Gruppe: als Item-Anhang hinzufügen
+ARGS='{"message_id":"DRAFT_MESSAGE_ID","item_type":"message","item_id":"ORIGINAL_EMAIL_ID","name":"Rechnung von ABSENDER DATUM.eml","confirm":true}'
+mcporter call ms365-klaus.attach_item --args "$ARGS"
+```
+
+5. **Zusammenfassung an Klaus senden**
+- Kurze WhatsApp-Nachricht mit Übersicht: Wie viele Rechnungen gefunden, wie viele Drafts erstellt
+- Drafts bleiben in Entwürfe — Klaus prüft und sendet/archiviert selbst
+
+### Gruppierungsregeln
+- **Gleiche Bestellnummer** in Subject → zusammen (z.B. Amazon "303-1234567-...")
+- **Gleicher Absender + gleicher Monat** → zusammen (z.B. alle Telekom-Rechnungen)
+- **Einzelne Rechnung ohne Bezug** → eigener Draft
+- **Keine Werbung/Newsletter** — nur echte Rechnungen, Belege, Zahlungsbestätigungen
+
+### Wichtige Hinweise
+- ⚠️ Nur Drafts erstellen, NICHT senden — Klaus prüft selbst
+- ⚠️ `attach_item` mit `item_type:"message"` bettet die komplette Email inkl. Anhänge ein
+- ⚠️ Duplikate vermeiden: Gleiche Email-ID nicht doppelt anhängen
+- ⚠️ Wenn >50 Rechnungen gefunden → Klaus per WhatsApp fragen ob alles verarbeitet werden soll
+
 ## Strikte Regeln
 
 1. IMMER Deutsch. NIEMALS Englisch.
