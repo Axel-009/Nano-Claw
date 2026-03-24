@@ -292,18 +292,60 @@ agent-browser state save /workspace/group/.amazon-state.json
 # Bestellübersicht öffnen (aktuelles Jahr filtern)
 agent-browser open "https://www.amazon.de/gp/your-account/order-history?orderFilter=year-$(date +%Y)"
 agent-browser wait --network-idle --timeout 10000
-agent-browser snapshot
+agent-browser scroll down
 ```
-- Alle Bestellungen durchgehen die im aktuellen Monat liegen
-- Für jede Bestellung: "Rechnung" oder "Rechnung herunterladen" Link suchen
 - `agent-browser snapshot -i` zeigt interaktive Elemente mit Ref-IDs
+- Alle Bestellungen durchgehen die im aktuellen Monat liegen
 
-4. **Rechnungen downloaden**
-- Für jede Rechnung: Link anklicken, PDF-Seite öffnen
-- `agent-browser pdf /workspace/group/amazon_invoice_BESTELLNR.pdf` zum Speichern als PDF
-- ODER: Invoice-URL extrahieren und per `wget` downloaden:
+4. **Invoice-URLs extrahieren (WICHTIG: Amazon Business Popover)**
+Die "Rechnung"-Buttons sind `a.a-popover-trigger` Elemente. Klicken öffnet ein Popover mit Links.
+⚠️ Snapshots schließen das Popover sofort! Daher alles in EINEM `agent-browser eval` machen:
+```javascript
+agent-browser eval "(async function() {
+  var triggers = document.querySelectorAll('a.a-popover-trigger');
+  var rechnungTriggers = [];
+  triggers.forEach(function(t) {
+    if (t.textContent.trim().startsWith('Rechnung')) rechnungTriggers.push(t);
+  });
+  var results = [];
+  for (var i = 0; i < rechnungTriggers.length; i++) {
+    rechnungTriggers[i].click();
+    await new Promise(function(r) { setTimeout(r, 1500); });
+    var popovers = document.querySelectorAll('.a-popover-content');
+    popovers.forEach(function(p) {
+      var links = p.querySelectorAll('a');
+      links.forEach(function(a) {
+        if (a.textContent.trim() === 'Rechnung' && a.href.indexOf('documents/download') >= 0) {
+          results.push(a.href);
+        }
+      });
+    });
+    document.body.click();
+    await new Promise(function(r) { setTimeout(r, 500); });
+  }
+  return results.join('\n');
+})();"
+```
+→ Gibt pro Bestellung eine URL wie `https://www.amazon.de/documents/download/<uuid>/invoice.pdf`
+→ Nur die URLs für Bestellungen im aktuellen Monat verwenden (nach Datum filtern!)
+
+5. **Original-PDFs herunterladen**
+⚠️ NIEMALS `agent-browser pdf` verwenden! Das macht nur einen Screenshot der Seite.
+Stattdessen `fetch()` mit Credentials im Browser verwenden → base64 → Datei:
+```javascript
+// Pro URL einzeln ausführen:
+agent-browser eval "(async function() {
+  var r = await fetch('INVOICE_URL', {credentials:'include'});
+  var b = await r.arrayBuffer();
+  var bytes = new Uint8Array(b);
+  var binary = '';
+  for (var j = 0; j < bytes.length; j++) binary += String.fromCharCode(bytes[j]);
+  return btoa(binary);
+})();"
+```
+Das Ergebnis ist Base64 — in Datei schreiben:
 ```bash
-wget -O /workspace/group/amazon_invoice_BESTELLNR.pdf "INVOICE_URL"
+echo "BASE64_OUTPUT" | base64 -d > /workspace/group/Amazon_Rechnung_BESTELLNR_DATUM.pdf
 ```
 
 5. **Per Email senden (ms365-klaus) — hier ist direktes Senden erlaubt!**
@@ -341,8 +383,10 @@ mcporter call ms365-work.upload_file --args "$ARGS"
 
 ### Wichtige Hinweise
 - ⚠️ Dateinamen: `Amazon_Rechnung_BESTELLNUMMER_DATUM.pdf` (lesbar, eindeutig)
+- ⚠️ **NIEMALS `agent-browser pdf`** zum Speichern! Das ist nur ein Screenshot des PDF-Viewers, kein echtes PDF. Immer `fetch()` + base64 verwenden.
 - ⚠️ Wenn Amazon CAPTCHAs zeigt → Klaus per `send_message` informieren und abbrechen
 - ⚠️ Wenn Login fehlschlägt → Klaus informieren, NICHT Passwort wiederholt eingeben
+- ⚠️ Wenn Amazon einen Verifizierungscode per Email schickt → mit `mcporter call ms365-klaus.search_emails --args '{"query":"from:amazon subject:Anmeldeversuch","top":1}'` den Code abrufen, eingeben, weitermachen
 - ⚠️ `add_attachment` max 3 MB pro Datei — Amazon-Rechnungen sind typischerweise <200 KB
 - ⚠️ `upload_file` max 4 MB — bei größeren Dateien `upload_large_file` verwenden
 - ⚠️ Nach erfolgreichem Login IMMER `agent-browser state save` ausführen!
