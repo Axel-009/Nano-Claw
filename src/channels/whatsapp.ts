@@ -3,6 +3,7 @@ import fs from 'fs';
 import path from 'path';
 
 import { handleBelegImage, isBelegImage } from '../beleg-handler.js';
+import { handleEbayImage, isEbayImage } from '../ebay-handler.js';
 
 import makeWASocket, {
   Browsers,
@@ -215,6 +216,22 @@ export class WhatsAppChannel implements Channel {
               await this.sendMessage(
                 chatJid,
                 `Beleg konnte nicht gespeichert werden: ${err instanceof Error ? err.message : String(err)}`,
+              );
+            }
+            continue;
+          }
+
+          // Intercept eBay images → VLM describe + create listing
+          if (isEbayImage(msg)) {
+            try {
+              const result = await handleEbayImage(msg);
+              await this.sendMessage(chatJid, result);
+              logger.info({ chatJid }, 'eBay image processed');
+            } catch (err) {
+              logger.error({ err, chatJid }, 'eBay processing failed');
+              await this.sendMessage(
+                chatJid,
+                `eBay-Listing fehlgeschlagen: ${err instanceof Error ? err.message : String(err)}`,
               );
             }
             continue;

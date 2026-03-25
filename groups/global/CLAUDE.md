@@ -19,6 +19,17 @@ Syntax: `mcporter call <server>.<tool> --args '{"param":"value"}'`
 Bei Bash-Tools: JSON-Variable verwenden, dann --args mit LEERZEICHEN (NIEMALS --args=)
 ARGS='{"param":"value"}'; mcporter call server.tool --args "$ARGS"
 
+## Banking — Kontostand, Transaktionen, Finanzen
+
+Du hast LESENDEN Zugriff auf Klaus' Bankkonten (Comdirect: Giro, Tagesgeld, Depot, Visa).
+Bei JEDER Frage zu Kontostand, Geld, Überweisungen, Ausgaben, Transaktionen → SOFORT `banking.*` Tools nutzen!
+
+```bash
+mcporter call banking.get_balance --args '{}'
+mcporter call banking.list_transactions --args '{"from":"2026-03-01"}'
+mcporter call banking.search_transactions --args '{"query":"Amazon"}'
+```
+
 ## E-Mail Account-Routing
 
 | Account | Wofür | Server |
@@ -126,6 +137,18 @@ mcporter call email-classifier.email_classifier_reorganize --args '{"source_fold
 # Danach mit email.move_email verschieben.
 mcporter call email-classifier.email_classify_by_type --args '{"email_type":"Handwerkerrechnung oder Handwerker-Korrespondenz","folders":"INBOX,Gelesen/Wohnung_Haus","account":"gmx"}'
 mcporter call email-classifier.email_classify_by_type --args '{"email_type":"Kreditkartenabrechnung","folders":"INBOX","account":"gmx","min_confidence":0.7}'
+
+# Banking (FinTS — lesender Zugriff auf Bankkonten)
+# Banken: Sparkasse Nürnberg, Comdirect (Giro, Tagesgeld, Depot, Visa)
+mcporter call banking.list_accounts --args '{}'
+mcporter call banking.get_balance --args '{}'
+mcporter call banking.get_balance --args '{"bank":"Comdirect"}'
+mcporter call banking.list_transactions --args '{"from":"2026-03-01","to":"2026-03-25"}'
+mcporter call banking.list_transactions --args '{"bank":"Comdirect","account":"DE89..."}'
+mcporter call banking.search_transactions --args '{"query":"Amazon","from":"2026-01-01"}'
+mcporter call banking.search_transactions --args '{"query":"Miete","min_amount":500}'
+mcporter call banking.check_missing_receipts --args '{"month":"2026-03","threshold":50}'
+mcporter call banking.get_monthly_summary --args '{"month":"2026-03"}'
 ```
 
 ## MS365 KQL-Regeln

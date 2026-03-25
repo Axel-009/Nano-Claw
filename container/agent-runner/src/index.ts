@@ -123,9 +123,30 @@ function writeOutput(output: ContainerOutput): void {
 }
 
 /** Emit accumulated streaming text for the host to display as a draft. */
+/**
+ * Strip Qwen3.5 reasoning output:
+ * - <think>...</think> XML blocks (when reasoning-parser is active)
+ * - "Thinking Process:" freetext blocks (when no reasoning-parser)
+ * Returns only the final user-facing answer.
+ */
+function stripThinkTags(text: string): string {
+  let cleaned = text;
+  // XML-style think tags (complete pairs)
+  cleaned = cleaned.replace(/<think>[\s\S]*?<\/think>\s*/g, '');
+  // Orphaned closing </think> (Qwen3.5 sometimes emits only the closing tag)
+  cleaned = cleaned.replace(/^[\s\S]*?<\/think>\s*/g, '');
+  // Orphaned opening <think> without closing (truncated thinking)
+  cleaned = cleaned.replace(/<think>[\s\S]*$/g, '');
+  // Freetext thinking headers — everything up to double newline before actual answer
+  cleaned = cleaned.replace(/^(?:Thinking Process|Thought Process|Let me think|Analysis|Step-by-step)[\s\S]*?\n\n(?=\S)/i, '');
+  return cleaned.trim();
+}
+
 function writeStreamText(text: string): void {
+  const cleaned = stripThinkTags(text);
+  if (!cleaned) return; // Skip empty text after think-tag removal
   console.log(STREAM_TEXT_MARKER);
-  console.log(text);
+  console.log(cleaned);
   console.log(STREAM_TEXT_END_MARKER);
 }
 
@@ -414,6 +435,7 @@ async function runQuery(
   let streamBuffer = '';
   let lastStreamFlush = 0;
   let isTextBlock = false;
+  let lastToolOutput = ''; // Fallback for null-result: last mcporter/tool output
 
   // Trace: accumulate tool_use input JSON across deltas before emitting tool_start
   let currentToolBlock: { id: string; name: string; isSubagent: boolean; inputBuf: string } | null = null;
@@ -579,6 +601,7 @@ async function runQuery(
     }
 
     // Trace: tool result (input_tokens of the follow-up message)
+    // Also cache the last non-empty tool output for null-result fallback
     if (message.type === 'user') {
       const content = (message as any).message?.content;
       if (Array.isArray(content)) {
@@ -588,6 +611,10 @@ async function runQuery(
               ? block.content
               : JSON.stringify(block.content ?? '');
             writeTrace({ type: 'tool_end', tool_id: block.tool_use_id, output });
+            // Cache last meaningful tool output (skip errors and short outputs)
+            if (output && output.length > 20 && !output.startsWith('<tool_use_error>')) {
+              lastToolOutput = output;
+            }
           }
         }
       }
@@ -601,7 +628,17 @@ async function runQuery(
       // handles follow-up messages via waitForIpcMessage() + a fresh runQuery.
       ipcPolling = false;
       stream.end();
-      const textResult = 'result' in message ? (message as { result?: string }).result : null;
+      const rawResult = 'result' in message ? (message as { result?: string }).result : null;
+      let textResult = rawResult ? stripThinkTags(rawResult) : null;
+
+      // Qwen3.5 with deepseek_r1 parser: content is often null because the
+      // answer goes to the reasoning field which the SDK discards. Fall back
+      // to the last tool output so the user gets a useful answer.
+      if (!textResult && lastToolOutput) {
+        log(`Result null — using last tool output as fallback (${lastToolOutput.length} chars)`);
+        textResult = lastToolOutput;
+      }
+
       log(`Result #${resultCount}: subtype=${message.subtype}${textResult ? ` text=${textResult.slice(0, 200)}` : ''}`);
       streamBuffer = '';
       isTextBlock = false;
@@ -657,7 +694,7 @@ async function main(): Promise<void> {
   if (containerInput.isScheduledTask) {
     prompt = `[SCHEDULED TASK - The following message was sent automatically and is not coming directly from the user or group.]\n\n${prompt}`;
   } else if (containerInput.isMain) {
-    prompt = `[Antworte auf Deutsch. Duze den Nutzer (du/dir/dich). Du heißt ${containerInput.assistantName || 'SuKI'}. Wichtig: Bei Fragen nach Fakten (Orte, Höhen, Personen, Preise, Öffnungszeiten, aktuelle Ereignisse) → SOFORT Bash-Tool aufrufen und mcporter searxng.search_web nutzen. NIEMALS Fakten aus dem Gedächtnis antworten.]\n\n${prompt}`;
+    prompt = `[Antworte auf Deutsch. Duze den Nutzer (du/dir/dich). Du heißt ${containerInput.assistantName || 'SuKI'}. Du hast vollen Zugriff auf ALLE mcporter-Tools — sage NIEMALS "kein Zugriff". WICHTIG: Nutze IMMER das Bash-Tool für mcporter-Aufrufe. NIEMALS run_claude_code für mcporter verwenden! Beispiel: Bash mit command="mcporter call banking.get_balance --args '{}'". Bei Fakten → mcporter call searxng.search_web. NIEMALS aus dem Gedächtnis antworten.]\n\n${prompt}`;
   }
   const pending = drainIpcInput();
   if (pending.length > 0) {

@@ -301,8 +301,13 @@ async function processGroupMessages(chatJid: string): Promise<boolean> {
           typeof result.result === 'string'
             ? result.result
             : JSON.stringify(result.result);
-        // Strip <internal>...</internal> blocks — agent uses these for internal reasoning
-        const text = raw.replace(/<internal>[\s\S]*?<\/internal>/g, '').trim();
+        // Strip <internal>...</internal>, <think>...</think>, and orphaned think tags
+        const text = raw
+          .replace(/<internal>[\s\S]*?<\/internal>/g, '')
+          .replace(/<think>[\s\S]*?<\/think>/g, '')
+          .replace(/^[\s\S]*?<\/think>\s*/g, '')
+          .replace(/<think>[\s\S]*$/g, '')
+          .trim();
         logger.info(
           { group: group.name },
           `Agent output: ${raw.slice(0, 200)}`,
@@ -329,7 +334,7 @@ async function processGroupMessages(chatJid: string): Promise<boolean> {
           cursorBeforePipe[chatJid] &&
           !outputAfterPipe;
 
-        if (isNullResult && (!outputSentToUser && !firstOutputSeen)) {
+        if (isNullResult && !outputSentToUser && !firstOutputSeen) {
           // Initial batch got null result
           const ccResult = getLastCCResult(group.folder);
           if (ccResult) {

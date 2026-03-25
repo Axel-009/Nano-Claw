@@ -18,6 +18,9 @@ Single Node.js process that connects to WhatsApp, routes messages to Claude Agen
 | `src/container-runner.ts` | Spawns agent containers with mounts |
 | `src/task-scheduler.ts` | Runs scheduled tasks |
 | `src/db.ts` | SQLite operations |
+| `src/beleg-handler.ts` | WhatsApp-Foto "Beleg" → PDF → OneDrive + Email-Draft |
+| `src/ebay-handler.ts` | WhatsApp-Foto "ebay [preis]" → VLM-Beschreibung → eBay-Listing |
+| `scripts/ebay/ebay_list.py` | eBay Trading API Script (Auth'n'Auth, Marketplace DE) |
 | `groups/{name}/CLAUDE.md` | Per-group memory (isolated) |
 | `container/skills/agent-browser.md` | Browser automation tool (available to all agents via Bash) |
 
