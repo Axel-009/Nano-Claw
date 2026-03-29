@@ -252,7 +252,9 @@ async function buildContainerArgs(
     if (pemPaths.length > 0) {
       try {
         const { execFileSync } = await import('child_process');
-        execFileSync('chcon', ['-t', 'container_file_t', ...pemPaths], { stdio: 'ignore' });
+        execFileSync('chcon', ['-t', 'container_file_t', ...pemPaths], {
+          stdio: 'ignore',
+        });
       } catch {
         // chcon not available or SELinux not enforcing — safe to ignore
       }
